@@ -7,7 +7,7 @@ import java.io.File
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
-/** Persistência local dos temas: filesDir/themes/<id>/{config.json, assets/*}. */
+/** Persistência local dos temas: filesDir/themes/<id>/ (config.json e pasta assets). */
 class ThemeRepository(private val ctx: Context) {
 
     private val root get() = File(ctx.filesDir, "themes").apply { mkdirs() }

@@ -150,7 +150,7 @@ fun KeepAliveScreen(vm: MainViewModel) {
     var explain by remember { mutableStateOf(false) }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.setKeepAlive(true)
+        if (granted) vm.toggleKeepAlive(true)
     }
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -164,7 +164,7 @@ fun KeepAliveScreen(vm: MainViewModel) {
                 }
                 Switch(vm.keepAlive, { on ->
                     if (on && android.os.Build.VERSION.SDK_INT >= 33) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    else vm.setKeepAlive(on)
+                    else vm.toggleKeepAlive(on)
                 })
             }
         } }

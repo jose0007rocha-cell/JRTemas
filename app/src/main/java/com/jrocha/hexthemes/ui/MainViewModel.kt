@@ -147,7 +147,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- anti-desativação ----------
-    fun setKeepAlive(on: Boolean) {
+    fun toggleKeepAlive(on: Boolean) {
         keepAlive = on; prefs.keepAlive = on
         if (on) KeepAliveService.start(app) else KeepAliveService.stop(app)
     }

@@ -49,7 +49,8 @@ class MainActivity : ComponentActivity() {
                         NavigationBar {
                             NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Edit, null) }, label = { Text("Editor") })
                             NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Menu, null) }, label = { Text("Temas") })
-                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Manter ativo") })
+                            NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Ativo") })
+                            NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Star, null) }, label = { Text("Plugins") })
                         }
                     }
                 ) { pad ->
@@ -57,7 +58,8 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             0 -> EditorScreen(vm)
                             1 -> ThemesScreen(vm) { tab = 0 }
-                            else -> KeepAliveScreen(vm)
+                            2 -> KeepAliveScreen(vm)
+                            else -> PluginsScreen(vm) { tab = 0 }
                         }
                     }
                 }

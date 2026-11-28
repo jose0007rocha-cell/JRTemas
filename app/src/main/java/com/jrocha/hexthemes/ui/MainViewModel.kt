@@ -10,7 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jrocha.hexthemes.data.*
 import com.jrocha.hexthemes.service.KeepAliveService
-import com.jrocha.hexthemes.theme.ThemePackager
+import com.jrocha.hexthemes.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -25,6 +25,7 @@ sealed class UiEvent {
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val repo = ThemeRepository(app)
     private val packager = ThemePackager(repo)
+    private val importer = PluginImporter(app)
     val prefs = AppPrefs(app)
 
     var draft by mutableStateOf(newDraftFromPreset())
@@ -144,6 +145,67 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 events.emit(UiEvent.Message("Tema \"${cfg.name}\" importado."))
             } catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível importar: ${e.message}")) }
         }
+    }
+
+    // ---------- plugins Hex / pacotes de ícones ----------
+    var pack by mutableStateOf<PluginPack?>(null)
+        private set
+    var installedPlugins by mutableStateOf<List<InstalledPlugin>>(emptyList())
+        private set
+
+    fun loadInstalled(showAll: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { installedPlugins = importer.installed(showAll) }
+    }
+
+    /** Escaneia um arquivo escolhido pelo usuário (.apk/.zip/.scth). */
+    fun scanUri(uri: Uri, label: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val input = app.contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o arquivo")
+                showPack(importer.scan(label, input))
+            } catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível ler o pacote: ${e.message}")) }
+        }
+    }
+
+    /** Escaneia o APK de um plugin já instalado no aparelho. */
+    fun scanInstalled(p: InstalledPlugin) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try { showPack(importer.scan(p.label, File(p.apkPath).inputStream())) }
+            catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível ler ${p.label}: ${e.message}")) }
+        }
+    }
+
+    private suspend fun showPack(result: PluginPack) {
+        pack = result
+        if (result.icons.isEmpty() && result.fonts.isEmpty()) {
+            events.emit(UiEvent.Message("Nenhum PNG ou fonte legível. O pacote pode ser protegido/criptografado."))
+        }
+    }
+
+    fun useIcon(key: String, item: PackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = "qs_$key.png"
+            item.file.copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
+            draft = draft.copy(qsIcons = draft.qsIcons + (key to name))
+        }
+    }
+
+    fun useFont(item: PackItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = if (item.name.lowercase().endsWith(".otf")) "font.otf" else "font.ttf"
+            draft.fontFile?.let { File(repo.assetsDir(draft.id), it).delete() }
+            item.file.copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
+            draft = draft.copy(fontFile = name)
+            events.emit(UiEvent.Message("Fonte aplicada ao tema atual."))
+        }
+    }
+
+    fun autoMatchIcons() {
+        val p = pack ?: return
+        val m = importer.autoMatch(p)
+        if (m.isEmpty()) { events.tryEmit(UiEvent.Message("Nenhum nome de arquivo combinou. Escolha manualmente.")); return }
+        m.forEach { (k, item) -> useIcon(k, item) }
+        events.tryEmit(UiEvent.Message("${m.size} ícone(s) aplicados ao tema atual."))
     }
 
     // ---------- anti-desativação ----------

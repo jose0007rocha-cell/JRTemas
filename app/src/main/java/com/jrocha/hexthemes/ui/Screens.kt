@@ -44,7 +44,11 @@ fun EditorScreen(vm: MainViewModel) {
     }
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ThemePreview(d, vm.editingDark)
+        var area by remember { mutableStateOf(PreviewArea.NOTIFICATIONS) }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PreviewArea.values().forEach { a -> FilterChip(area == a, { area = a }, { Text(a.label) }) }
+        }
+        ThemePreview(d, vm.editingDark, area)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!vm.editingDark, { vm.editingDark = false }, { Text("Claro") })
@@ -87,11 +91,27 @@ fun EditorScreen(vm: MainViewModel) {
             }
         }
 
-        if (vm.busy) LinearProgressIndicator({ vm.progress }, Modifier.fillMaxWidth())
+        if (vm.busy) Column {
+            LinearProgressIndicator({ vm.progress }, Modifier.fillMaxWidth())
+            Text("${(vm.progress * 100).toInt()}% · ${vm.progressText}", style = MaterialTheme.typography.bodySmall)
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(vm::save, Modifier.weight(1f)) { Text("Salvar") }
             Button({ vm.generateAndInstall() }, Modifier.weight(2f), enabled = !vm.busy) { Text("Gerar e abrir no Galaxy Themes") }
+        }
+        vm.lastPackage?.let { f ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Último pacote: ${f.name}", style = MaterialTheme.typography.titleSmall)
+                    Text("Se o Galaxy Themes não abrir o arquivo, salve em Downloads e importe por lá.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(vm::reopenLast) { Text("Abrir") }
+                        TextButton(vm::shareLast) { Text("Compartilhar") }
+                        TextButton(vm::saveLastToDownloads) { Text("Salvar") }
+                    }
+                }
+            }
         }
         if (!GalaxyThemesLauncher.isInstalled(ctx)) {
             Text("Galaxy Themes não encontrado neste aparelho.", color = MaterialTheme.colorScheme.error)

@@ -1,6 +1,9 @@
 package com.jrocha.hexthemes.ui
 
 import android.app.Application
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -38,6 +41,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     var progress by mutableStateOf(0f)
         private set
     var keepAlive by mutableStateOf(prefs.keepAlive)
+        private set
+    var progressText by mutableStateOf("")
+        private set
+    /** Último pacote gerado: permite reabrir, compartilhar ou salvar sem gerar de novo. */
+    var lastPackage by mutableStateOf<File?>(null)
         private set
 
     val events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
@@ -112,10 +120,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 repo.save(cfg); themes = repo.list()
                 val out = File(app.cacheDir, "export/${safeName(cfg.name)}.zip")
                 packager.build(cfg, out) { p, msg ->
-                    progress = p
+                    progress = p; progressText = msg
                     // Notificação de progresso só se o usuário ativou o serviço opcional
                     if (keepAlive) KeepAliveService.start(app, msg, (p * 100).toInt())
                 }
+                lastPackage = out
                 events.emit(UiEvent.Launch(out))
             } catch (e: Exception) {
                 events.emit(UiEvent.Message("Falha ao gerar o tema: ${e.message}"))
@@ -123,6 +132,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (keepAlive) KeepAliveService.start(app, "Editor ativo", -1)
                 busy = false
             }
+        }
+    }
+
+    fun reopenLast() { lastPackage?.let { events.tryEmit(UiEvent.Launch(it)) } }
+    fun shareLast() { lastPackage?.let { events.tryEmit(UiEvent.Share(it)) } }
+
+    /** Copia o pacote para Downloads/JRTemas (MediaStore, sem permissão extra) para importar manualmente. */
+    fun saveLastToDownloads() {
+        val f = lastPackage ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/JRTemas")
+                }
+                val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                    ?: error("sem acesso à pasta Downloads")
+                app.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+                events.emit(UiEvent.Message("Salvo em Downloads/JRTemas/${f.name}"))
+            } catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível salvar: ${e.message}")) }
         }
     }
 
@@ -162,7 +192,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val input = app.contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o arquivo")
-                showPack(importer.scan(label, input))
+                showPack(importer.scanStream(label, input))
             } catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível ler o pacote: ${e.message}")) }
         }
     }
@@ -170,7 +200,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Escaneia o APK de um plugin já instalado no aparelho. */
     fun scanInstalled(p: InstalledPlugin) {
         viewModelScope.launch(Dispatchers.IO) {
-            try { showPack(importer.scan(p.label, File(p.apkPath).inputStream())) }
+            try { showPack(importer.scanFile(p.label, File(p.apkPath))) }
             catch (e: Exception) { events.emit(UiEvent.Message("Não foi possível ler ${p.label}: ${e.message}")) }
         }
     }
@@ -185,7 +215,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun useIcon(key: String, item: PackItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val name = "qs_$key.png"
-            item.file.copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
+            item.file().copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
             draft = draft.copy(qsIcons = draft.qsIcons + (key to name))
         }
     }
@@ -194,7 +224,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val name = if (item.name.lowercase().endsWith(".otf")) "font.otf" else "font.ttf"
             draft.fontFile?.let { File(repo.assetsDir(draft.id), it).delete() }
-            item.file.copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
+            item.file().copyTo(File(repo.assetsDir(draft.id), name), overwrite = true)
             draft = draft.copy(fontFile = name)
             events.emit(UiEvent.Message("Fonte aplicada ao tema atual."))
         }
@@ -203,7 +233,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun autoMatchIcons() {
         val p = pack ?: return
         val m = importer.autoMatch(p)
-        if (m.isEmpty()) { events.tryEmit(UiEvent.Message("Nenhum nome de arquivo combinou. Escolha manualmente.")); return }
+        if (m.isEmpty()) { events.tryEmit(UiEvent.Message("Nenhum nome combinou automaticamente. Use a busca (ex.: wifi) e toque no ícone.")); return }
         m.forEach { (k, item) -> useIcon(k, item) }
         events.tryEmit(UiEvent.Message("${m.size} ícone(s) aplicados ao tema atual."))
     }

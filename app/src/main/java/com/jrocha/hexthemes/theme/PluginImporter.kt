@@ -2,58 +2,82 @@ package com.jrocha.hexthemes.theme
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
-data class PackItem(val file: File, val name: String)
+/**
+ * Item de um pacote (PNG ou fonte). Só guardamos o NOME da entrada; o arquivo é extraído
+ * sob demanda em [file], assim pacotes com milhares de PNGs não estouram cache nem memória.
+ */
+data class PackItem(val name: String, val entry: String, val zip: File, val cacheDir: File) {
+    fun file(): File {
+        val out = File(cacheDir, "${entry.hashCode().toUInt()}_$name")
+        if (!out.exists()) {
+            ZipFile(zip).use { z ->
+                val e = z.getEntry(entry) ?: error("Entrada não encontrada no pacote")
+                z.getInputStream(e).use { i -> out.outputStream().use { i.copyTo(it) } }
+            }
+        }
+        return out
+    }
+}
+
 data class PluginPack(val label: String, val icons: List<PackItem>, val fonts: List<PackItem>)
 data class InstalledPlugin(val label: String, val pkg: String, val apkPath: String)
 
 /**
- * Lê plugins do Hex Installer e pacotes de ícones (.apk, .zip, .scth) como arquivos ZIP,
- * extraindo apenas PNGs e fontes. Não instala nem executa nada do pacote.
- * Limitação: cores ficam em resources.arsc (binário) e NÃO são lidas; pacotes
- * criptografados/protegidos (comuns na loja da Samsung) não têm PNGs legíveis.
+ * Lê plugins do Hex Installer e pacotes de ícones (.apk, .zip, .scth) como ZIP, listando PNGs e fontes.
+ * Nada do pacote é instalado ou executado. Cores (resources.arsc) NÃO são lidas, e pacotes
+ * protegidos/criptografados não têm PNGs legíveis.
  */
 class PluginImporter(private val ctx: Context) {
 
-    /** Palavras-chave para casar nomes de arquivo com os ícones do quick settings. */
+    /** Palavras-chave (no nome do arquivo) para casar com os ícones do quick settings. */
     private val keywords = mapOf(
-        "wifi" to listOf("wifi", "wi_fi", "wlan"),
+        "wifi" to listOf("wifi", "wi_fi", "wi-fi", "wlan"),
         "bluetooth" to listOf("bluetooth"),
-        "flashlight" to listOf("flashlight", "torch", "flash", "lanterna"),
-        "airplane" to listOf("airplane", "flight", "aviao"),
-        "rotate" to listOf("rotat"),
-        "dnd" to listOf("dnd", "donotdisturb", "do_not_disturb", "zen")
+        "flashlight" to listOf("flashlight", "torch", "flash_light", "lanterna"),
+        "airplane" to listOf("airplane", "flightmode", "flight_mode", "aviao"),
+        "rotate" to listOf("autorotate", "auto_rotate", "rotat"),
+        "dnd" to listOf("dnd", "donotdisturb", "do_not_disturb", "zen_mode")
     )
 
-    fun scan(label: String, input: InputStream): PluginPack {
-        val dir = File(ctx.cacheDir, "plugin").apply { deleteRecursively(); mkdirs() }
-        val icons = mutableListOf<PackItem>()
+    private fun workDir() = File(ctx.cacheDir, "plugin").apply { deleteRecursively(); mkdirs() }
+
+    /** Pacote vindo de um Uri (seletor de arquivos): copia para o cache e lê como ZIP. */
+    fun scanStream(label: String, input: InputStream): PluginPack {
+        val dir = workDir()
+        val src = File(dir, "source.zip")
+        input.use { i -> src.outputStream().use { i.copyTo(it) } }
+        return scanZip(label, src, dir)
+    }
+
+    /** APK de um app instalado (leitura direta, sem copiar). */
+    fun scanFile(label: String, apk: File): PluginPack = scanZip(label, apk, workDir())
+
+    private fun scanZip(label: String, zip: File, dir: File): PluginPack {
+        val thumbs = File(dir, "items").apply { mkdirs() }
+        val best = LinkedHashMap<String, Pair<String, Long>>()   // nome base -> (entrada, tamanho)
         val fonts = mutableListOf<PackItem>()
-        ZipInputStream(input.buffered()).use { zip ->
-            var e = zip.nextEntry
-            while (e != null) {
+        ZipFile(zip).use { z ->
+            for (e in z.entries()) {
+                if (e.isDirectory) continue
                 val lower = e.name.lowercase()
-                if (!e.isDirectory) {
-                    val isPng = lower.endsWith(".png") && (lower.startsWith("res/") || lower.startsWith("assets/"))
-                    val isFont = lower.endsWith(".ttf") || lower.endsWith(".otf")
-                    val wanted = (isPng && icons.size < 500) || (isFont && fonts.size < 20)
-                    if (wanted) {
-                        val bytes = readLimited(zip, if (isPng) 512_000 else 12_000_000)
-                        if (bytes != null && (!isPng || isPngBytes(bytes))) {
-                            val base = File(e.name).name   // File(..).name evita path traversal
-                            val f = File(dir, "${icons.size + fonts.size}_$base")
-                            f.writeBytes(bytes)
-                            (if (isPng) icons else fonts).add(PackItem(f, base))
-                        }
-                    }
+                val base = File(e.name).name   // File(..).name evita path traversal
+                val isPng = lower.endsWith(".png") && !lower.endsWith(".9.png") &&
+                    (lower.startsWith("res/") || lower.startsWith("assets/")) && e.size in 1..512_000
+                val isFont = (lower.endsWith(".ttf") || lower.endsWith(".otf")) && e.size in 1..12_000_000
+                if (isPng) {
+                    // Mesma imagem em várias densidades: fica a de maior tamanho (maior resolução)
+                    val prev = best[base]
+                    if (prev == null || e.size > prev.second) best[base] = e.name to e.size
+                } else if (isFont && fonts.size < 50) {
+                    fonts.add(PackItem(base, e.name, zip, thumbs))
                 }
-                e = zip.nextEntry
             }
         }
+        val icons = best.entries.sortedBy { it.key.lowercase() }.map { PackItem(it.key, it.value.first, zip, thumbs) }
         return PluginPack(label, icons, fonts)
     }
 
@@ -79,23 +103,5 @@ class PluginImporter(private val ctx: Context) {
                 }
             }
             .sortedBy { it.label.lowercase() }
-    }
-
-    private fun isPngBytes(b: ByteArray) = b.size > 8 && b[0] == 0x89.toByte() &&
-        b[1] == 0x50.toByte() && b[2] == 0x4E.toByte() && b[3] == 0x47.toByte()
-
-    /** Lê a entrada atual do zip; devolve null se passar do limite (arquivo grande demais). */
-    private fun readLimited(zip: ZipInputStream, limit: Int): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val n = zip.read(buf)
-            if (n < 0) break
-            total += n
-            if (total > limit) return null
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
     }
 }

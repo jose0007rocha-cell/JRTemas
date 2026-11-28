@@ -31,6 +31,8 @@ fun PluginsScreen(vm: MainViewModel, goEditor: () -> Unit) {
     val pack = vm.pack
     var showInstalled by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<PackItem?>(null) }
+    var query by remember { mutableStateOf("") }
+    val shown = pack?.icons?.filter { it.name.contains(query.trim(), ignoreCase = true) } ?: emptyList()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let {
@@ -68,12 +70,18 @@ fun PluginsScreen(vm: MainViewModel, goEditor: () -> Unit) {
                     pack.fonts.forEach { f ->
                         OutlinedButton({ vm.useFont(f) }) { Text("Usar fonte ${f.name}") }
                     }
-                    if (pack.icons.isNotEmpty()) Text("Toque num ícone para escolher onde usar:", style = MaterialTheme.typography.bodySmall)
+                    if (pack.icons.isNotEmpty()) {
+                        OutlinedTextField(
+                            query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Buscar ícone (ex.: wifi, bluetooth, torch)") }
+                        )
+                        Text("Mostrando ${shown.size} de ${pack.icons.size}. Toque num ícone para escolher onde usar.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
         if (pack != null) {
-            items(pack.icons) { item ->
+            items(shown, key = { it.entry }) { item ->
                 Thumb(item) { chosen = item }
             }
         }
@@ -125,12 +133,15 @@ fun PluginsScreen(vm: MainViewModel, goEditor: () -> Unit) {
 /** Miniatura: decodifica com amostragem para não estourar memória com PNGs grandes. */
 @Composable
 private fun Thumb(item: PackItem, onClick: () -> Unit) {
-    val bmp = remember(item.file) {
+    val bmp = remember(item.entry) {
+        runCatching {
+        val path = item.file().path
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(item.file.path, o)
+        BitmapFactory.decodeFile(path, o)
         var sample = 1
         while (o.outWidth / sample > 192) sample *= 2
-        BitmapFactory.decodeFile(item.file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }.getOrNull()
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
         Box(
